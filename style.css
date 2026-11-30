@@ -106,6 +106,7 @@ input.secret { -webkit-text-security: disc; text-security: disc; }
 .tagrow { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
 .tagrow:empty { display: none; }
 .text i { font-style: italic; }
+.text a { color: var(--accent); text-decoration: underline; }
 
 /* Focus timer (Pomodoro) */
 .act-tomato { display: inline-flex; align-items: center; gap: 3px; }

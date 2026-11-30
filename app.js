@@ -32,7 +32,37 @@ const state = {
   vault: null,             // { id, json } or null if none yet
   pendingAtts: [],         // attachments added in the capture box before Save: { meta, busy }
   blobIds: new Map(),      // attUid -> Drive file id
+  ackIds: [],              // tasks taken from the Gmail extension, confirmed to it once written to Drive
 };
+
+// ---------- Gmail button (optional browser extension, see extension/) ----------
+// The extension only talks to this page through window messages from this same origin. It hands over tasks (subject, sender, link)
+// once the page is unlocked, and gets a confirmation after the task is written to Drive. The task id becomes the note id,
+// so a task delivered twice is still one note.
+const extSay = (type, extra = {}) => window.postMessage({ source: "gsd-page", type, ...extra }, location.origin);
+function fromExtension(tasks) {
+  if (!state.key || !Array.isArray(tasks)) return;
+  const now = Date.now();
+  let any = false;
+  for (const t of tasks.slice(0, 50)) {
+    if (!t || typeof t.id !== "string" || !/^[0-9a-f-]{36}$/.test(t.id) || typeof t.text !== "string") continue;
+    const text = t.text.trim().slice(0, 4000);
+    if (!text) continue;
+    if (!state.notes.has(t.id)) {
+      state.notes.set(t.id, { uid: t.id, text, createdAt: now, remindAt: null, done: false, doneAt: null, updatedAt: now, deleted: false, attachments: [], tags: [] });
+    }
+    state.ackIds.push(t.id);
+    any = true;
+  }
+  if (any) { state.tab = "inbox"; changed(); }
+}
+window.addEventListener("message", (e) => {
+  if (e.source !== window || e.origin !== location.origin) return;
+  const d = e.data;
+  if (!d || d.source !== "gsd-extension") return;
+  if (d.type === "hello") { if (state.key) extSay("ready"); }
+  else if (d.type === "tasks") fromExtension(d.tasks);
+});
 
 // ---------- Google auth ----------
 function initGoogle() {
@@ -234,11 +264,15 @@ async function writeOwn() {
   const cutoff = Date.now() - 30 * DAY;
   for (const [uid, n] of state.notes) if (n.deleted && n.updatedAt < cutoff) state.notes.delete(uid);
   for (const [uid, t] of state.tags) if (t.deleted && t.updatedAt < cutoff) state.tags.delete(uid);
-  const payload = JSON.stringify({ v: 1, device: DEVICE, writtenAt: Date.now(), notes: [...state.notes.values()], tags: [...state.tags.values()] });
-  const enc = await C.encrypt(state.key, payload);
-  if (state.ownFileId) await updateFile(state.ownFileId, enc);
-  else state.ownFileId = await createFile(`${DEVICE}.enc`, enc);
+  const acks = state.ackIds.splice(0); // Gmail tasks in this write: confirmed to the extension only once Drive has them
+  try {
+    const payload = JSON.stringify({ v: 1, device: DEVICE, writtenAt: Date.now(), notes: [...state.notes.values()], tags: [...state.tags.values()] });
+    const enc = await C.encrypt(state.key, payload);
+    if (state.ownFileId) await updateFile(state.ownFileId, enc);
+    else state.ownFileId = await createFile(`${DEVICE}.enc`, enc);
+  } catch (e) { state.ackIds.unshift(...acks); throw e; }
   state.dirty = false;
+  if (acks.length) extSay("ack", { ids: acks });
 }
 
 /** The Sync button: a full two-way sync right now (re-reads every device file, then writes ours). */
@@ -272,6 +306,27 @@ function withUpdate(text, update) {
   return ((text || "").trimEnd() + "\n" + line).trim();
 }
 
+const URL_RE = /https?:\/\/[^\s<>"]+/gi;
+/** Splits a line into plain text and clickable links (http and https only). Trailing . , ; : ! ? ) are left outside the link. */
+function linkify(line) {
+  const out = [];
+  let last = 0;
+  for (const m of line.matchAll(URL_RE)) {
+    let url = m[0];
+    const open = (s) => s.split("(").length - 1, close = (s) => s.split(")").length - 1;
+    while (/[.,;:!?)\]'"]$/.test(url) && !(url.endsWith(")") && close(url) <= open(url))) url = url.slice(0, -1);
+    let href;
+    try { href = new URL(url).href; } catch { continue; }
+    if (m.index > last) out.push(line.slice(last, m.index));
+    const a = document.createElement("a");
+    a.href = href; a.textContent = url; a.target = "_blank"; a.rel = "noopener noreferrer"; a.referrerPolicy = "no-referrer";
+    out.push(a);
+    last = m.index + url.length;
+  }
+  if (last < line.length) out.push(line.slice(last));
+  return out;
+}
+
 const UPDATE_LINE = /^(\s*Update(?: \d{1,2} [A-Za-z]{3,4})?:)( .*)?$/;
 /** Shows the text; the "Update 15 Nov:" start of an update line is in italics. */
 function setNoteText(el, value) {
@@ -279,9 +334,9 @@ function setNoteText(el, value) {
   value.split("\n").forEach((line, i) => {
     if (i) parts.push("\n");
     const m = UPDATE_LINE.exec(line);
-    if (!m) { parts.push(line); return; }
+    if (!m) { parts.push(...linkify(line)); return; }
     const em = document.createElement("i"); em.textContent = m[1];
-    parts.push(em, m[2] || "");
+    parts.push(em, ...linkify(m[2] || ""));
   });
   el.replaceChildren(...parts);
 }
@@ -966,6 +1021,7 @@ async function enterApp() {
   show("viewApp"); renderCapture(); render();
   $("noteText").focus();
   await sync();
+  extSay("ready"); // after the first sync, so tasks from Gmail are added to the full list
 }
 
 async function afterSignIn() {

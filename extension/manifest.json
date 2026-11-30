@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "GetSheetDone for Gmail",
+  "version": "0.1.0",
+  "description": "Adds an Add to GetSheetDone button to an open email in Gmail. The task goes to your GetSheetDone web page, which syncs it to your phone. No server, no tracking.",
+  "icons": { "16": "icon16.png", "48": "icon48.png", "128": "icon128.png" },
+  "permissions": ["storage"],
+  "host_permissions": ["https://guykolb1.github.io/nudge-web/*"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": ["https://mail.google.com/*"],
+      "js": ["gmail.js"],
+      "css": ["gmail.css"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://guykolb1.github.io/nudge-web/*"],
+      "js": ["web-bridge.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
