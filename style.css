@@ -37,8 +37,9 @@ textarea { width: 100%; border: none; outline: none; resize: vertical; font: inh
 .chip { border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 20px; padding: 6px 14px; min-height: 36px; font-size: 14px; }
 .chip[aria-pressed=true] { background: var(--ink); color: #fff; border-color: var(--ink); }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.tabs { display: flex; gap: 6px; margin-bottom: 10px; }
-.tabs button { flex: 1; border: none; border-radius: 12px; background: var(--chip); color: var(--ink); min-height: 44px; }
+.tabs { display: flex; gap: 6px; margin-bottom: 10px; overflow-x: auto; }
+.tabs button { flex: 1 0 auto; border: none; border-radius: 12px; background: var(--chip); color: var(--ink); min-height: 44px; padding: 0 16px; }
+.tabs button.manage { flex: 0 0 auto; background: transparent; color: var(--muted); font-size: 13px; }
 .tabs button[aria-selected=true] { background: var(--ink); color: #fff; font-weight: 600; }
 .search { margin-bottom: 10px; }
 .list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
@@ -86,8 +87,8 @@ button.tag { cursor: pointer; min-height: 32px; }
 .tag.small::before { width: 6px; height: 6px; }
 .tagpop { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 14px; }
 .tagpop input { flex: 1; min-width: 120px; }
-#tagDialog { border: none; width: min(460px, calc(100vw - 32px)); padding: 24px; }
-#tagDialog::backdrop { background: rgba(23, 23, 27, .35); }
+#tagDialog, #folderDialog { border: none; width: min(460px, calc(100vw - 32px)); padding: 24px; }
+#tagDialog::backdrop, #folderDialog::backdrop { background: rgba(23, 23, 27, .35); }
 .taglist { list-style: none; margin: 12px 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .taglist li { display: flex; align-items: center; gap: 6px; }
 .taglist .dot { width: 22px; height: 22px; border-radius: 50%; border: none; flex: none; }

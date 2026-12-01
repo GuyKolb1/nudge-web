@@ -70,10 +70,7 @@
     </div>
   </section>
 
-  <nav class="tabs" role="tablist">
-    <button role="tab" data-tab="inbox" aria-selected="true">Inbox <span></span></button>
-    <button role="tab" data-tab="done" aria-selected="false">Done</button>
-  </nav>
+  <nav class="tabs" id="tabs" role="tablist"></nav>
   <div id="tagFilter" class="tagrow"></div>
   <input id="search" class="search" type="search" placeholder="Search notes" dir="auto">
   <ul id="list" class="list"></ul>
@@ -92,6 +89,19 @@
     <button class="ghost" type="submit">Add</button>
   </form>
   <div class="row" style="justify-content:flex-end;margin-top:12px"><button id="tagDialogClose" class="primary">Done</button></div>
+</dialog>
+
+<!-- Manage folders: order, rename, delete, add (Inbox, Done and Hidden are built in and cannot be deleted) -->
+<dialog id="folderDialog" class="card">
+  <h1>Folders</h1>
+  <p class="muted small">Inbox, Done and Hidden are built in and cannot be deleted. Use the arrows to set the order. Edit a name and press Enter to rename. Deleting a folder moves its tasks back to the Inbox.</p>
+  <p id="folderEmpty" class="muted small" hidden>No folders of your own yet.</p>
+  <ul id="folderList" class="taglist"></ul>
+  <form id="folderAddForm" class="row">
+    <input id="folderAddInput" type="search" placeholder="New folder" dir="auto">
+    <button class="ghost" type="submit">Add</button>
+  </form>
+  <div class="row" style="justify-content:flex-end;margin-top:12px"><button id="folderDialogClose" class="primary">Done</button></div>
 </dialog>
 
 <!-- Focus timer (Pomodoro) -->
@@ -139,6 +149,7 @@
       <button class="ghost act-tomato" title="Focus timer (Pomodoro) for this task" aria-label="Focus timer">🍅<span class="tomato-t"></span></button>
       <button class="ghost act-star" title="Star: keeps the note at the top of the Inbox">☆</button>
       <button class="ghost act-attach" title="Attach files (or drop them on the note)">📎</button>
+      <button class="ghost act-move" title="Move this task to another folder (Inbox, Hidden or your own)">Move</button>
       <button class="ghost act-tags">Tags</button>
       <button class="ghost act-remind">Remind</button>
       <button class="ghost act-update" title="Add an update to this task">+ Update</button>

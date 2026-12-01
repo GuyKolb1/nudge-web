@@ -23,6 +23,8 @@ const state = {
   dirty: false,
   tab: "inbox",
   tags: new Map(),         // uid -> { uid, name, color, order, updatedAt, deleted }
+  folders: new Map(),      // uid -> { uid, name, order, updatedAt, deleted } (your own folders; Inbox, Done and Hidden are built in)
+  movePop: null,           // uid of the note whose "Move" menu is open
   filter: new Set(),       // tag uids picked in the filter row (any of them)
   updateFor: null,         // uid of the note whose "add update" box is open
   updateDraft: "",         // what is typed in it (kept while the list redraws)
@@ -49,7 +51,7 @@ function fromExtension(tasks) {
     const text = t.text.trim().slice(0, 4000);
     if (!text) continue;
     if (!state.notes.has(t.id)) {
-      state.notes.set(t.id, { uid: t.id, text, createdAt: now, remindAt: null, done: false, doneAt: null, updatedAt: now, deleted: false, attachments: [], tags: [] });
+      state.notes.set(t.id, { uid: t.id, text, createdAt: now, remindAt: null, done: false, doneAt: null, updatedAt: now, deleted: false, attachments: [], tags: [], folder: INBOX });
     }
     state.ackIds.push(t.id);
     any = true;
@@ -217,7 +219,7 @@ function mergeOne(n) {
     const rocketCount = Math.max(cur.rocketCount || 0, n.rocketCount || 0);
     if (n.updatedAt > cur.updatedAt) {
       // An older app sends no "prepared": keep ours.
-      state.notes.set(n.uid, { ...n, attachments: unionAtts(cur.attachments, n.attachments), rocketCount, prepared: n.prepared ?? cur.prepared ?? false });
+      state.notes.set(n.uid, { ...n, attachments: unionAtts(cur.attachments, n.attachments), rocketCount, prepared: n.prepared ?? cur.prepared ?? false, folder: n.folder ?? cur.folder ?? INBOX });
     } else {
       cur.attachments = unionAtts(cur.attachments, n.attachments); // never lose a file added on the other device
       cur.rocketCount = rocketCount;
@@ -247,6 +249,7 @@ async function sync() {
       const payload = JSON.parse(await C.decrypt(state.key, await download(f.id)));
       payload.notes.forEach(mergeOne);
       (payload.tags || []).forEach(mergeTag);
+      (payload.folders || []).forEach(mergeFolder);
       seenVersions.set(f.id, f.modifiedTime);
     }
     if (state.dirty || !state.ownFileId) await writeOwn();
@@ -264,9 +267,10 @@ async function writeOwn() {
   const cutoff = Date.now() - 30 * DAY;
   for (const [uid, n] of state.notes) if (n.deleted && n.updatedAt < cutoff) state.notes.delete(uid);
   for (const [uid, t] of state.tags) if (t.deleted && t.updatedAt < cutoff) state.tags.delete(uid);
+  for (const [uid, f] of state.folders) if (f.deleted && f.updatedAt < cutoff) state.folders.delete(uid);
   const acks = state.ackIds.splice(0); // Gmail tasks in this write: confirmed to the extension only once Drive has them
   try {
-    const payload = JSON.stringify({ v: 1, device: DEVICE, writtenAt: Date.now(), notes: [...state.notes.values()], tags: [...state.tags.values()] });
+    const payload = JSON.stringify({ v: 1, device: DEVICE, writtenAt: Date.now(), notes: [...state.notes.values()], tags: [...state.tags.values()], folders: [...state.folders.values()] });
     const enc = await C.encrypt(state.key, payload);
     if (state.ownFileId) await updateFile(state.ownFileId, enc);
     else state.ownFileId = await createFile(`${DEVICE}.enc`, enc);
@@ -339,6 +343,110 @@ function setNoteText(el, value) {
     parts.push(em, ...linkify(m[2] || ""));
   });
   el.replaceChildren(...parts);
+}
+
+// ---------- Folders ----------
+// A note has one folder: "inbox" (no field = Inbox too, as an old app writes it), "hidden", or the uid of one of your own folders.
+// Done is separate: a done note is listed in Done and keeps its folder for when it is restored. A note whose folder was
+// deleted is shown in the Inbox. Folders sync like tags: last-writer-wins per folder, deletes are tombstones.
+const INBOX = "inbox";
+const HIDDEN = "hidden";
+const RESERVED = ["inbox", "done", "hidden"];
+function mergeFolder(f) {
+  if (!f || !f.uid) return;
+  const cur = state.folders.get(f.uid);
+  if (cur && (f.updatedAt || 0) <= cur.updatedAt) return;
+  state.folders.set(f.uid, { uid: f.uid, name: f.name || "", updatedAt: f.updatedAt || 0, deleted: !!f.deleted, order: f.order ?? cur?.order ?? 0 });
+}
+const activeFolders = () => [...state.folders.values()].filter((f) => !f.deleted)
+  .sort((a, b) => (a.order - b.order) || a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+/** Where a note is listed (when open): "inbox", "hidden", or a live folder uid. */
+function noteFolder(n) {
+  const f = n.folder || INBOX;
+  if (f === HIDDEN) return HIDDEN;
+  const live = state.folders.get(f);
+  return live && !live.deleted ? f : INBOX;
+}
+function putFolder(uid, patch) {
+  state.folders.set(uid, { ...state.folders.get(uid), ...patch, updatedAt: Date.now() });
+  changed();
+}
+/** Finds a folder by name or creates it at the end. Returns its uid, or null if the name is empty or built in. */
+function findOrCreateFolder(name) {
+  const clean = name.trim();
+  if (!clean || RESERVED.includes(clean.toLowerCase())) return null;
+  const all = activeFolders();
+  const existing = all.find((f) => f.name.toLowerCase() === clean.toLowerCase());
+  if (existing) return existing.uid;
+  const uid = crypto.randomUUID();
+  state.folders.set(uid, { uid, name: clean, updatedAt: Date.now(), deleted: false, order: all.reduce((m, f) => Math.max(m, f.order), -1) + 1 });
+  state.dirty = true;
+  return uid;
+}
+function moveFolder(uid, delta) {
+  const list = activeFolders();
+  const i = list.findIndex((f) => f.uid === uid), j = i + delta;
+  if (i < 0 || j < 0 || j >= list.length) return;
+  list.splice(j, 0, list.splice(i, 1)[0]);
+  const now = Date.now();
+  list.forEach((f, idx) => { if (f.order !== idx) state.folders.set(f.uid, { ...f, order: idx, updatedAt: now }); });
+  changed();
+}
+/** Deleting a folder never deletes tasks: they go back to the Inbox. */
+function deleteFolder(uid) {
+  const now = Date.now();
+  for (const [id, n] of state.notes) if (n.folder === uid) state.notes.set(id, { ...n, folder: INBOX, updatedAt: now });
+  if (state.tab === uid) state.tab = "inbox";
+  putFolder(uid, { deleted: true });
+}
+
+/** Tabs: Inbox, Done, Hidden, then your own folders, then the button that manages them. */
+function renderTabs(groups) {
+  if (!(state.tab in groups)) state.tab = "inbox";
+  const tabs = [["inbox", "Inbox"], ["done", "Done"], ["hidden", "Hidden"], ...activeFolders().map((f) => [f.uid, f.name])];
+  const buttons = tabs.map(([id, name]) => {
+    const b = document.createElement("button");
+    b.setAttribute("role", "tab");
+    b.setAttribute("aria-selected", String(id === state.tab));
+    b.dataset.tab = id;
+    b.append(name);
+    if (id !== "done") { const s = document.createElement("span"); s.textContent = " " + groups[id].length; b.append(s); }
+    b.onclick = () => { state.tab = id; render(); };
+    return b;
+  });
+  const manage = document.createElement("button");
+  manage.className = "manage"; manage.textContent = "Folders"; manage.title = "Add, rename, reorder or delete folders";
+  manage.onclick = () => { renderFolderDialog(); $("folderDialog").showModal(); };
+  $("tabs").replaceChildren(...buttons, manage);
+}
+
+/** Manage folders: order (arrows), rename, delete, add. */
+function renderFolderDialog() {
+  const folders = activeFolders();
+  $("folderList").replaceChildren(...folders.map((f, i) => {
+    const li = document.createElement("li");
+    const name = document.createElement("input");
+    name.value = f.name; name.dir = "auto"; name.setAttribute("aria-label", "Folder name");
+    name.onchange = () => {
+      const v = name.value.trim();
+      const taken = RESERVED.includes(v.toLowerCase()) || folders.some((x) => x.uid !== f.uid && x.name.toLowerCase() === v.toLowerCase());
+      if (!v || taken) { name.value = f.name; if (taken) setStatus("A folder with that name already exists", true); return; }
+      if (v !== f.name) putFolder(f.uid, { name: v });
+    };
+    const btn = (label, title, onClick, disabled = false) => {
+      const b = document.createElement("button");
+      b.className = "ghost"; b.textContent = label; b.title = title; b.disabled = disabled; b.onclick = onClick;
+      return b;
+    };
+    li.append(name,
+      btn("↑", "Move up", () => moveFolder(f.uid, -1), i === 0),
+      btn("↓", "Move down", () => moveFolder(f.uid, 1), i === folders.length - 1),
+      btn("✕", "Delete folder", () => {
+        if (confirm(`Delete the folder "${f.name}"? Its tasks go back to the Inbox. Nothing else is deleted.`)) deleteFolder(f.uid);
+      }));
+    return li;
+  }));
+  $("folderEmpty").hidden = folders.length > 0;
 }
 
 // ---------- Tags (same model as the phone: last-writer-wins per tag, deletes are tombstones) ----------
@@ -536,22 +644,24 @@ function visibleNotes() {
   if (q) all = all.filter((n) => n.text.toLowerCase().includes(q));
   if (state.filter.size) all = all.filter((n) => noteTagIds(n).some((id) => state.filter.has(id)));
   // Inbox = every open note, scheduled or not (same as the phone). Starred first, then newest first.
-  const inbox = all.filter((n) => !n.done).sort((a, b) => (!!b.isStarred - !!a.isStarred) || (b.createdAt - a.createdAt));
-  const done = all.filter((n) => n.done).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
-  return { inbox, done };
+  // Open notes go to the list of their folder. Done notes are all in Done, whatever their folder.
+  const groups = { inbox: [], done: [], hidden: [] };
+  for (const f of activeFolders()) groups[f.uid] = [];
+  for (const n of all.filter((n) => !n.done)) groups[noteFolder(n)].push(n);
+  for (const k of Object.keys(groups)) {
+    if (k === "done") groups.done = all.filter((n) => n.done).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
+    else groups[k].sort((a, b) => (!!b.isStarred - !!a.isStarred) || (b.createdAt - a.createdAt));
+  }
+  return groups;
 }
 
 function render() {
   if ($("viewApp").hidden) return;
   renderFilter();
   if ($("tagDialog").open) renderTagDialog();
+  if ($("folderDialog").open) renderFolderDialog();
   const groups = visibleNotes();
-  document.querySelectorAll(".tabs button").forEach((b) => {
-    const t = b.dataset.tab;
-    b.setAttribute("aria-selected", String(t === state.tab));
-    const span = b.querySelector("span");
-    if (span) span.textContent = groups[t].length;
-  });
+  renderTabs(groups);
   const list = $("list");
   const items = groups[state.tab];
   // Sync and the 30 s timer redraw the list. Never while a note is being typed in: that threw away the text and the focus.
@@ -565,7 +675,7 @@ function render() {
   list.style.minHeight = "";
   $("empty").hidden = items.length > 0;
   $("empty").textContent = state.filter.size ? "No tasks with these tags here."
-    : { inbox: "Inbox zero.", done: "No completed notes yet." }[state.tab];
+    : { inbox: "Inbox zero.", done: "No completed notes yet.", hidden: "Nothing hidden. Use Move on a task to put it here." }[state.tab] || "This folder is empty. Use Move on a task to put it here.";
 }
 
 // The GetSheetDone rocket: copies the task and the agent's mission (same text as the phone) and opens Claude in a new tab,
@@ -797,6 +907,35 @@ function renderItem(n) {
     }
   };
 
+  const moveBtn = li.querySelector(".act-move");
+  if (n.done) moveBtn.remove();
+  else moveBtn.onclick = () => {
+    const body = li.querySelector(".body");
+    const existing = body.querySelector(".popover");
+    if (existing) { existing.remove(); return; }
+    const pop = document.createElement("div");
+    pop.className = "popover";
+    const cur = noteFolder(n);
+    const choices = [[INBOX, "Inbox"], [HIDDEN, "Hidden"], ...activeFolders().map((f) => [f.uid, f.name])];
+    pop.append(...choices.map(([id, name]) => {
+      const b = document.createElement("button");
+      b.className = "chip"; b.textContent = (id === cur ? "✓ " : "") + name; b.disabled = id === cur;
+      b.onclick = () => upsert(n.uid, { folder: id });
+      return b;
+    }));
+    const input = document.createElement("input");
+    input.type = "search"; input.placeholder = "New folder, then Enter"; input.dir = "auto";
+    input.onkeydown = (e) => {
+      if (e.key !== "Enter") return;
+      const id = findOrCreateFolder(input.value);
+      if (id) upsert(n.uid, { folder: id });
+      else setStatus("Pick another folder name", true);
+    };
+    pop.append(input);
+    body.append(pop);
+    input.focus();
+  };
+
   li.querySelector(".act-remind").onclick = () => {
     const body = li.querySelector(".body");
     const existing = body.querySelector(".popover");
@@ -835,7 +974,7 @@ function saveNote() {
   if (!text && !atts.length) return;
   const now = Date.now();
   const uid = crypto.randomUUID();
-  state.notes.set(uid, { uid, text, createdAt: now, remindAt: state.pendingAt, done: false, doneAt: null, updatedAt: now, deleted: false, attachments: atts, tags });
+  state.notes.set(uid, { uid, text, createdAt: now, remindAt: state.pendingAt, done: false, doneAt: null, updatedAt: now, deleted: false, attachments: atts, tags, folder: INBOX });
   state.pendingAtts = [];
   renderPending();
   $("noteText").value = "";
@@ -1101,7 +1240,6 @@ async function main() {
   $("pickInput").onchange = () => {
     if ($("pickInput").value) { state.pendingAt = new Date($("pickInput").value).getTime(); renderCapture(); }
   };
-  document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => { state.tab = b.dataset.tab; render(); }));
   $("search").addEventListener("input", render);
   $("lockBtn").onclick = async () => { await forgetUnlock(); location.reload(); }; // Lock also removes the 24 hour key
   // Auto-lock: after 15 minutes without a click or a key press the page reloads, which drops the key and the notes from memory.
@@ -1110,6 +1248,12 @@ async function main() {
   for (const ev of ["pointerdown", "keydown", "wheel"]) window.addEventListener(ev, () => { lastInput = Date.now(); }, { passive: true, capture: true });
   setInterval(() => { if (state.key && !state.remembering && Date.now() - lastInput > 15 * 60000) location.reload(); }, 20000);
   $("tagDialogClose").onclick = () => $("tagDialog").close();
+  $("folderDialogClose").onclick = () => $("folderDialog").close();
+  $("folderAddForm").onsubmit = (e) => {
+    e.preventDefault();
+    if (findOrCreateFolder($("folderAddInput").value)) changed();
+    $("folderAddInput").value = "";
+  };
   $("tagAddForm").onsubmit = (e) => {
     e.preventDefault();
     if (findOrCreateTag($("tagAddInput").value)) changed();
