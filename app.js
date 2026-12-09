@@ -323,7 +323,7 @@ function linkify(line) {
     try { href = new URL(url).href; } catch { continue; }
     if (m.index > last) out.push(line.slice(last, m.index));
     const a = document.createElement("a");
-    a.href = href; a.textContent = url; a.target = "_blank"; a.rel = "noopener noreferrer"; a.referrerPolicy = "no-referrer";
+    a.href = href; a.textContent = "\u{1F517} " + (new URL(href).hostname.replace(/^www\./, "") || "link"); a.title = url; a.className = "linktag"; a.dir = "ltr"; a.target = "_blank"; a.rel = "noopener noreferrer"; a.referrerPolicy = "no-referrer";
     out.push(a);
     last = m.index + url.length;
   }
