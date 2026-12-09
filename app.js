@@ -342,7 +342,7 @@ function setNoteText(el, value) {
     const m = UPDATE_LINE.exec(line);
     if (!line) { div.appendChild(document.createElement("br")); return div; }
     if (!m) { div.dir = strong(line); div.append(...linkify(line)); return div; }
-    const em = document.createElement("i"); em.textContent = m[1];
+    const em = document.createElement("b"); em.textContent = m[1];
     div.dir = strong(m[2] || "");
     div.append(em, ...linkify(m[2] || ""));
     return div;
