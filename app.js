@@ -334,15 +334,20 @@ function linkify(line) {
 const UPDATE_LINE = /^(\s*Update(?: \d{1,2} [A-Za-z]{3,4})?:)( .*)?$/;
 /** Shows the text; the "Update 15 Nov:" start of an update line is in italics. */
 function setNoteText(el, value) {
-  const parts = [];
-  value.split("\n").forEach((line, i) => {
-    if (i) parts.push("\n");
+  // One block per line, each with its own direction: a Hebrew line is RTL (aligned right) even when other lines are English.
+  // An "Update 7 Dec:" line takes its direction from the words after the label.
+  const strong = (s) => { const h = /[֐-׿؀-ۿ]/.exec(s), l = /[A-Za-z]/.exec(s); return h && (!l || h.index < l.index) ? "rtl" : l ? "ltr" : "auto"; };
+  const blocks = value.split("\n").map((line) => {
+    const div = document.createElement("div");
     const m = UPDATE_LINE.exec(line);
-    if (!m) { parts.push(...linkify(line)); return; }
+    if (!line) { div.appendChild(document.createElement("br")); return div; }
+    if (!m) { div.dir = strong(line); div.append(...linkify(line)); return div; }
     const em = document.createElement("i"); em.textContent = m[1];
-    parts.push(em, ...linkify(m[2] || ""));
+    div.dir = strong(m[2] || "");
+    div.append(em, ...linkify(m[2] || ""));
+    return div;
   });
-  el.replaceChildren(...parts);
+  el.replaceChildren(...blocks);
 }
 
 // ---------- Folders ----------
