@@ -12,20 +12,22 @@
 <main>
   <section class="card">
     <h1>Privacy policy</h1>
-    <p class="muted small">Last updated: 15 November 2026</p>
+    <p class="muted small">Last updated: 12 December 2026</p>
     <p>GetSheetDone is a personal notes and reminders app (Android app and this web page). It is built for a single user and is not offered commercially.</p>
     <h2>What GetSheetDone stores</h2>
     <p>Your notes, reminder times and their status. On the phone they are stored locally on the device. If you turn on sync, an encrypted copy is stored in a hidden, app-only folder (<code>appDataFolder</code>) in <strong>your own</strong> Google Drive.</p>
     <h2>Encryption</h2>
     <p>Before anything leaves your device, notes are encrypted with AES-256-GCM using a key derived from a passphrase only you know (PBKDF2-SHA256, 600,000 iterations). The passphrase and key are never sent anywhere. Google, the developer and anyone else see only unreadable data.</p>
     <h2>Google account access</h2>
-    <p>GetSheetDone requests one Google permission: <code>drive.appdata</code>, which allows access only to GetSheetDone's own hidden folder in your Drive. It cannot see your other files, email or contacts. GetSheetDone's use of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
+    <p>GetSheetDone requests one Google permission: <code>drive.appdata</code>, which allows access only to GetSheetDone's own hidden folder in your Drive. Only if you turn on the optional Google Sheet copy (below), the web page also asks for <code>drive.file</code>, which covers only files GetSheetDone itself created. It cannot see your other files, email or contacts. GetSheetDone's use of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
     <h2>What GetSheetDone does not do</h2>
     <p>No analytics, no advertising, no tracking, no third-party servers. GetSheetDone talks to Google, and only to read and write your encrypted files. One exception on the phone: when a note has a link, the app asks that website for the page title (you can turn this off in Settings, "Fetch link titles"). Nothing is sold or shared.</p>
     <h2>The rocket button (optional)</h2>
     <p>Each open task has a rocket button. If you press it, that one task's text is copied to your clipboard and Claude opens (the Claude desktop app, claude.ai with Shift-click, or the Claude app on the phone), where you paste or send it so Claude can help you finish the task. The text stays on your clipboard until you copy something else. From there Anthropic's privacy terms apply to that text. Nothing goes to Claude unless you press the rocket, and tasks you do not press it on stay private.</p>
     <h2>The Gmail button (optional browser extension)</h2>
     <p>If you install the GetSheetDone Chrome extension, an open email in Gmail gets an "Add to GetSheetDone" button. When you press it, the extension reads that email’s subject, sender, any text you selected and its address, and makes one task from them. It does not read the email body, and nothing is sent to any server of ours. The task waits in the browser’s extension storage (not encrypted, at most 24 hours) until the GetSheetDone web page is unlocked, then it is saved like any other task, encrypted, in your own Drive.</p>
+    <h2>The Google Sheet copy (optional, off by default)</h2>
+    <p>On the web page, the Sheet button can keep a readable copy of your open tasks in one Google Sheet in your own Drive, so a tool you choose (for example Claude, through your own Google connection) can read them. Done tasks, the Hidden folder and attachments are never copied. The sheet is created private and GetSheetDone never shares it. This copy is <strong>not end-to-end encrypted</strong>: Google can read it like any other file in your Drive, and so can any app you give access to your Drive. It updates only while the web page is open and unlocked. Turn it off to stop updates, and delete the sheet in Drive to remove it.</p>
     <h2>Limits you should know</h2>
     <p>This page is served by GitHub and loads Google's sign-in script. Whoever controls those could, in principle, change the page. By default the page locks itself after 15 minutes without use. If you tick "Stay unlocked on this browser for 24 hours" when you unlock, this browser keeps the derived key (never the passphrase, and the key cannot be read back out) for 24 hours and the idle lock is off; press Lock to remove it at any time. Do not tick it on a shared computer, and do not let the browser save your passphrase.</p>
     <h2>Deleting your data</h2>

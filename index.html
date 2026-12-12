@@ -18,6 +18,7 @@
   <div class="top-right">
     <button id="status" class="status ghost" title="Click to sync now"></button>
     <button id="syncBtn" class="ghost" title="Sync with your phone now" hidden>Sync</button>
+    <button id="sheetBtn" class="ghost" title="Optional: keep a private Google Sheet copy of your open tasks" hidden>Sheet</button>
     <button id="lockBtn" class="ghost" hidden>Lock</button>
   </div>
 </header>
@@ -125,6 +126,23 @@
       <button class="ghost" type="submit">Start</button>
     </form>
     <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="ghost timer-close">Cancel</button></div>
+  </div>
+</dialog>
+
+<dialog id="sheetDialog" class="card">
+  <h2>Private Google Sheet copy</h2>
+  <p class="muted small">Keeps a readable copy of your <strong>open</strong> tasks in one Google Sheet in your own Drive, so a tool you choose (like Claude, through your Google connection) can read them. Done tasks, the Hidden folder and attachments are never copied.</p>
+  <p class="muted small">The sheet is private and never shared. This page gets a separate permission that only covers files it made itself. Unlike your synced notes, this copy is <strong>not end-to-end encrypted</strong>: Google can read it like any other file in your Drive. It updates while this page is open and unlocked.</p>
+  <label for="sheetOn" style="display:flex;gap:.5rem;align-items:center;margin:.75rem 0;font-weight:normal">
+    <input id="sheetOn" type="checkbox" style="width:auto;margin:0">
+    Keep a private copy of my open tasks in Google Sheets
+  </label>
+  <p id="sheetState" class="muted small"></p>
+  <p class="muted small">Turning it off stops updates. To remove the copy, delete the sheet in Google Drive.</p>
+  <div class="row" style="justify-content:flex-end;gap:8px;margin-top:12px">
+    <a id="sheetLink" class="ghost" target="_blank" rel="noopener noreferrer" hidden>Open sheet</a>
+    <button id="sheetNow" class="ghost" hidden>Update now</button>
+    <button id="sheetClose" class="primary">Done</button>
   </div>
 </dialog>
 

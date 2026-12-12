@@ -254,6 +254,7 @@ async function sync() {
     }
     if (state.dirty || !state.ownFileId) await writeOwn();
     setStatus(`Up to date · ${fmtTime(Date.now())}`);
+    scheduleSheet();
   } catch (e) {
     setStatus("Sync problem: " + e.message, true);
   } finally {
@@ -614,11 +615,154 @@ function chipButtons(onPick, selectedLabel) {
   return frag;
 }
 
+// ---------- Private Google Sheet copy (optional, off by default) ----------
+// When turned on (Sheet button), this page keeps a readable copy of the OPEN tasks in one Google Sheet in your own Drive,
+// so a tool you choose (for example Claude, through your Google connection) can read them.
+// - Separate, opt-in permission: drive.file. It lets this page touch only files it created itself, never your other files.
+// - The sheet is created private: no sharing, no link. Nothing here ever shares it.
+// - Only open tasks go in. Done, deleted and Hidden-folder tasks and attachments never do.
+// - This copy is NOT end-to-end encrypted: Google can read it like any other file in your Drive. Turn it off to stop updates,
+//   and delete the sheet in Drive to remove it.
+// - It updates only while this page is open and unlocked (after each sync, at most once a minute when something changed).
+const SHEET_SCOPE = "https://www.googleapis.com/auth/drive.file";
+const SHEET_NAME = "GetSheetDone - open tasks";
+const SHEET_PREF = "gsd-sheet"; // localStorage: { on: true, id } (only a file id, never task text)
+const sheet = { client: null, token: null, exp: 0, busy: false, lastHash: "", lastAt: 0, timer: null, error: "" };
+
+function sheetPref() { try { return JSON.parse(localStorage.getItem(SHEET_PREF) || "null"); } catch { return null; } }
+function setSheetPref(v) { if (v) localStorage.setItem(SHEET_PREF, JSON.stringify(v)); else localStorage.removeItem(SHEET_PREF); }
+
+function sheetToken(silent) {
+  if (sheet.token && Date.now() < sheet.exp - 60000) return Promise.resolve(sheet.token);
+  if (!sheet.client) sheet.client = google.accounts.oauth2.initTokenClient({ client_id: CLIENT_ID, scope: SHEET_SCOPE, callback: () => {} });
+  return new Promise((resolve, reject) => {
+    const timer = silent ? setTimeout(() => reject(new Error("needs a click")), 8000) : null;
+    sheet.client.callback = (r) => {
+      clearTimeout(timer);
+      if (r.error) return reject(new Error(r.error_description || r.error));
+      if (!google.accounts.oauth2.hasGrantedAllScopes(r, SHEET_SCOPE)) return reject(new Error("Google did not grant the file permission"));
+      sheet.token = r.access_token; sheet.exp = Date.now() + r.expires_in * 1000;
+      resolve(sheet.token);
+    };
+    sheet.client.error_callback = (e) => { clearTimeout(timer); reject(new Error(e.message || e.type || "Cancelled")); };
+    sheet.client.requestAccessToken({ prompt: silent ? "none" : "" });
+  });
+}
+
+async function sheetApi(path, opts = {}) {
+  const res = await fetch(API + path, { ...opts, headers: { ...(opts.headers || {}), Authorization: `Bearer ${sheet.token}` } });
+  if (res.status === 401) { sheet.token = null; throw new Error("Google sign-in for the sheet expired"); }
+  if (!res.ok) throw new Error(`Google Drive error ${res.status}`);
+  return res;
+}
+
+// A cell that starts with = + - @ (or a tab/return) would be read as a formula when Google imports the CSV. A leading space keeps it text.
+const csvCell = (v) => {
+  let t = v == null ? "" : String(v);
+  if (/^[=+\-@\t\r]/.test(t)) t = " " + t;
+  return `"${t.replace(/"/g, '""')}"`;
+};
+const two = (n) => String(n).padStart(2, "0");
+const fmtLocal = (ms) => { if (!ms) return ""; const d = new Date(ms); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`; };
+const readableText = (t) => (t || "").replace(/^\s*- \[ \] ?/gm, "☐ ").replace(/^\s*- \[[xX]\] ?/gm, "☑ ").trim();
+
+function openTasksCsv() {
+  const rows = [["Task", "Folder", "Tags", "Starred", "Reminder", "Created", "Last change", "Id"]];
+  const open = [...state.notes.values()].filter((n) => !n.deleted && !n.done && noteFolder(n) !== HIDDEN)
+    .sort((a, b) => (!!b.isStarred - !!a.isStarred) || ((a.remindAt || Infinity) - (b.remindAt || Infinity)) || (b.createdAt - a.createdAt));
+  for (const n of open) {
+    const f = noteFolder(n);
+    rows.push([readableText(n.text), f === INBOX ? "Inbox" : (state.folders.get(f)?.name || "Inbox"), noteTags(n).map((t) => t.name).join(", "),
+      n.isStarred ? "Yes" : "", fmtLocal(n.remindAt), fmtLocal(n.createdAt), fmtLocal(n.updatedAt), n.uid]);
+  }
+  return rows.map((r) => r.map(csvCell).join(",")).join("\r\n");
+}
+
+/** Finds the sheet this page made before (drive.file sees only its own files), or makes a new private one. */
+async function findOrCreateSheet(csv) {
+  const pref = sheetPref();
+  if (pref?.id) {
+    try {
+      const meta = await (await sheetApi(`/drive/v3/files/${pref.id}?fields=id,trashed`)).json();
+      if (!meta.trashed) return meta.id;
+    } catch { /* gone or no access: look again */ }
+  }
+  const q = encodeURIComponent(`name = '${SHEET_NAME}' and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false`);
+  const found = (await (await sheetApi(`/drive/v3/files?q=${q}&fields=files(id)&pageSize=1`)).json()).files?.[0];
+  if (found) return found.id;
+  const boundary = "gsd" + crypto.randomUUID();
+  const meta = JSON.stringify({ name: SHEET_NAME, mimeType: "application/vnd.google-apps.spreadsheet",
+    description: "Private copy of open tasks, written by the GetSheetDone web page. Not encrypted. Do not share." });
+  const body = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${boundary}\r\nContent-Type: text/csv; charset=UTF-8\r\n\r\n${csv}\r\n--${boundary}--`;
+  const res = await sheetApi("/upload/drive/v3/files?uploadType=multipart&fields=id", {
+    method: "POST", headers: { "Content-Type": `multipart/related; boundary=${boundary}` }, body,
+  });
+  return (await res.json()).id;
+}
+
+/** Writes the open tasks to the sheet now if they changed. silent = never show a Google screen. */
+async function writeSheet(silent = true) {
+  const pref = sheetPref();
+  if (!pref?.on || !state.key || sheet.busy) return;
+  const csv = openTasksCsv();
+  const hash = csv.length + ":" + [...csv].reduce((h, c) => (h * 31 + c.codePointAt(0)) | 0, 7);
+  if (hash === sheet.lastHash && pref.id) return;
+  sheet.busy = true;
+  try {
+    await sheetToken(silent);
+    const id = await findOrCreateSheet(csv);
+    if (id !== pref.id) setSheetPref({ ...pref, id });
+    else await sheetApi(`/upload/drive/v3/files/${id}?uploadType=media`, { method: "PATCH", headers: { "Content-Type": "text/csv; charset=UTF-8" }, body: csv });
+    sheet.lastHash = hash; sheet.lastAt = Date.now(); sheet.error = "";
+  } catch (e) {
+    sheet.error = e.message === "needs a click" ? "Paused: open Sheet and press Update now to sign in again." : e.message;
+  } finally { sheet.busy = false; renderSheet(); }
+}
+
+/** Called after each sync: at most one write a minute. */
+function scheduleSheet() {
+  if (!sheetPref()?.on || sheet.timer) return;
+  const wait = Math.max(0, 60000 - (Date.now() - sheet.lastAt));
+  sheet.timer = setTimeout(() => { sheet.timer = null; writeSheet(true); }, wait);
+}
+
+function renderSheet() {
+  const pref = sheetPref();
+  $("sheetOn").checked = !!pref?.on;
+  $("sheetNow").hidden = !pref?.on;
+  const link = $("sheetLink");
+  link.hidden = !pref?.id;
+  if (pref?.id) link.href = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(pref.id)}/edit`;
+  $("sheetState").textContent = sheet.busy ? "Updating…" : sheet.error ? sheet.error
+    : !pref?.on ? "Off." : sheet.lastAt ? `Updated ${fmtTime(sheet.lastAt)}.` : "On.";
+  $("sheetBtn").classList.toggle("on", !!pref?.on);
+}
+
+function wireSheet() {
+  $("sheetBtn").onclick = () => { renderSheet(); $("sheetDialog").showModal(); };
+  $("sheetClose").onclick = () => $("sheetDialog").close();
+  $("sheetOn").onchange = async () => {
+    if ($("sheetOn").checked) {
+      setSheetPref({ ...(sheetPref() || {}), on: true });
+      sheet.lastHash = "";
+      await writeSheet(false); // this click may show Google's permission screen once
+      if (sheet.error && !sheetPref()?.id) setSheetPref(null); // never got going: back to off
+    } else {
+      const pref = sheetPref();
+      setSheetPref(pref?.id ? { on: false, id: pref.id } : null);
+      sheet.error = "";
+    }
+    renderSheet();
+  };
+  $("sheetNow").onclick = () => { sheet.lastHash = ""; writeSheet(false); };
+}
+
 // ---------- UI ----------
 function show(view) {
   for (const v of ["viewSignin", "viewUnlock", "viewApp"]) $(v).hidden = v !== view;
   $("lockBtn").hidden = view !== "viewApp";
   $("syncBtn").hidden = view !== "viewApp";
+  $("sheetBtn").hidden = view !== "viewApp";
 }
 function setStatus(text, isError = false) {
   $("status").textContent = text;
@@ -1265,6 +1409,7 @@ async function main() {
     $("tagAddInput").value = "";
   };
   $("syncBtn").onclick = syncNow;
+  wireSheet();
   $("status").onclick = syncNow; // the status text works as a second Sync button
 
   // Check for phone changes every 15s while the tab is visible, every 2 min in the background.
