@@ -625,6 +625,7 @@ function chipButtons(onPick, selectedLabel) {
 //   and delete the sheet in Drive to remove it.
 // - It updates only while this page is open and unlocked (after each sync, at most once a minute when something changed).
 const SHEET_SCOPE = "https://www.googleapis.com/auth/drive.file";
+const SHEET_TAG = "\u{1F9E0}"; // 🧠
 const SHEET_NAME = "GetSheetDone - open tasks";
 const SHEET_PREF = "gsd-sheet"; // localStorage: { on: true, id } (only a file id, never task text)
 const sheet = { client: null, token: null, exp: 0, busy: false, lastHash: "", lastAt: 0, timer: null, error: "" };
@@ -668,7 +669,9 @@ const readableText = (t) => (t || "").replace(/^\s*- \[ \] ?/gm, "☐ ").replace
 
 function openTasksCsv() {
   const rows = [["Task", "Folder", "Tags", "Starred", "Reminder", "Created", "Last change", "Id"]];
+  // Only open tasks with a tag whose name contains the brain symbol (Guy's choice, same rule as the phone).
   const open = [...state.notes.values()].filter((n) => !n.deleted && !n.done && noteFolder(n) !== HIDDEN)
+    .filter((n) => noteTags(n).some((t) => (t.name || "").includes(SHEET_TAG)))
     .sort((a, b) => (!!b.isStarred - !!a.isStarred) || ((a.remindAt || Infinity) - (b.remindAt || Infinity)) || (b.createdAt - a.createdAt));
   for (const n of open) {
     const f = noteFolder(n);
