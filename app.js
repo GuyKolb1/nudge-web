@@ -669,9 +669,9 @@ const readableText = (t) => (t || "").replace(/^\s*- \[ \] ?/gm, "☐ ").replace
 
 function openTasksCsv() {
   const rows = [["Task", "Folder", "Tags", "Starred", "Reminder", "Created", "Last change", "Id"]];
-  // Only open tasks with a tag whose name contains the brain symbol (Guy's choice, same rule as the phone).
+  // Only open tasks with the tag named exactly the brain symbol (Guy's choice, same rule as the phone).
   const open = [...state.notes.values()].filter((n) => !n.deleted && !n.done && noteFolder(n) !== HIDDEN)
-    .filter((n) => noteTags(n).some((t) => (t.name || "").includes(SHEET_TAG)))
+    .filter((n) => noteTags(n).some((t) => (t.name || "").trim() === SHEET_TAG))
     .sort((a, b) => (!!b.isStarred - !!a.isStarred) || ((a.remindAt || Infinity) - (b.remindAt || Infinity)) || (b.createdAt - a.createdAt));
   for (const n of open) {
     const f = noteFolder(n);
